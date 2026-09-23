@@ -22,7 +22,6 @@ MiddlewareStep:
   transform: str | None      # CEL expression whose value replaces what flows through
 
   # Filters
-  match: str | None          # Only fire for this action name
   condition: str | None      # CEL gate — skip step if falsy
 
   deny_message: str | None   # assert only — {expression} template returned on denial
@@ -49,26 +48,27 @@ The value replaces what flows through the pipeline, and subsequent steps run wit
 A `before` transform MUST NOT set a parameter the agent binds. The transformed input is validated as the original would have been.
 
 ```yaml
-- transform: "input.put('email', '[redacted]')"                  # before
+- transform: "{'to': input.to, 'body': '[redacted]'}"            # before
 - transform: "{'id': output.id, 'status': output.status}"        # after
 ```
 
 ## Calling Capabilities
 
-`assert` and `transform` expressions MAY call the agent's capabilities by name — `crm.search({'query': 'acme'})`, or `analyst.send('…')` for a sub-agent. A call is a value, dispatched where the expression consumes it.
+`assert` and `transform` expressions MAY call the agent's capabilities by name — `crm.search({'query': 'acme'})`, or `analyst.send('…')` for a sub-agent. The boolean operators and the type conversions test a value rather than read it, so a call written directly as one — `!crm.blocked()`, `crm.check() && x` — is not made, and the expression MUST fail there rather than proceed.
 
-1. Its value is the result, or `{error}` when the call failed. A failed call does not fail the step.
+1. Its value is the result, or `{error}` when the capability failed. A failed call does not fail the step. A call that could not be made at all does: see [Errors](#errors-on_error).
 2. It MAY reach a capability the agent's `include` list hides from the LLM.
 3. Its arguments are exactly those passed: [bindings](bindings.md) apply only to the LLM's calls.
-4. It is recorded on the task context as the LLM's calls are.
+4. It is recorded on the task context as the LLM's calls are; a call that was never made records no invocation.
 5. A wait it meets holds the step. A call already completed MUST NOT be dispatched again.
 6. `condition` and `deny_message` MUST NOT call capabilities.
+7. A capability's name is not a value. Reading it instead of calling it — `has(crm.error)`, `crm == x` — MUST be refused where it is written.
 
 ## Answering Early
 
 `answer(value)` ends a `before` or `before_first` pipeline with `value` as the answer. It MUST be a transform's whole value, or a branch of a conditional in that position.
 
-The remaining `before` steps do not run, and neither does what the pipeline guards; the answer passes through the `after` list. For a capability, the capability is not called and the answer is the call's successful result. For a guardrail, no generation runs: the input commits and the answer is the turn's output.
+The remaining `before` steps do not run, and neither does what the pipeline guards; the answer passes through the `after` list. For a capability, the capability is not called and the answer is the call's successful result. For a guardrail, no generation runs: the input commits and the answer is the task's output.
 
 ```yaml
 - transform: "answer(crm.search({'query': 'acme'}))"
@@ -96,7 +96,7 @@ For an event activation, a denial discards the event instead: nothing is committ
 
 ## Errors (`on_error`)
 
-A step **errors** when an expression cannot be evaluated. A failed capability call is not an error of the step.
+A step **errors** when an expression cannot be evaluated, or when a capability call could not be made at all — an unknown capability, arguments that do not fit its parameters, a runtime the implementation cannot reach. A call that was made and failed is not an error of the step: its failure is a value.
 
 | Value | Effect |
 |---|---|
@@ -111,10 +111,28 @@ A step **errors** when an expression cannot be evaluated. A failed capability ca
 | `context` / `c` | The task context |
 | `input` / `i` | Capability middleware: the LLM's arguments, as transformed. Guardrail `before`: the arriving input |
 | `output` / `o` | `after` steps only: the result, or the response, as transformed |
+| `action` | The capability action this step is running for; empty in a guardrail. `condition: 'action == "search"'` fires a step for one action of a multi-action tool |
 | `now` | UTC ISO 8601 timestamp of the current time |
 | `c.cap` | Shorthand for `context.capabilities` |
 
 See [Task Context](task-context.md) and [CEL Reference](../reference/cel.md) for full variable documentation.
+
+## What Middleware Produces
+
+A step's effects are recorded on `context.middleware.<name>`, keyed by the capability's name as `context.capabilities.<name>` is:
+
+```yaml
+context:
+  capabilities:
+    create_agent:
+      outputs: [{"id": "123", "name": "foo", "secret": "abc"}]   # always the original
+  middleware:
+    create_agent:
+      transforms: [{"id": "123"}]     # one per invocation that had a transform
+      answers: [{"id": "456"}]        # one per call answered early
+```
+
+`context.capabilities` records what a capability DID and MUST carry the original result whatever a transform replaced it with. `context.middleware` records what middleware PRODUCED. A guardrail's answer is not recorded here: it is the task's output.
 
 ## Assertion Macros
 

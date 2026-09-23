@@ -19,13 +19,13 @@ Bindings are declared in the `bindings` map of a [Capability](../resources/agent
 capabilities:
   github_file:
     bindings:
-      owner: "context.input[0].owner"       # from agent parameters
+      owner: "context.input[0].data.owner"       # from agent parameters
       token: "context.user.id"              # from authenticated user
   zendesk:
     bindings:
-      ticket_id: "{context.input[0].ticket_id}"
+      ticket_id: "{context.input[0].data.ticket_id}"
       customer_email: "{context.user.email}"
-      labels: "{context.input[0].labels}"
+      labels: "{context.input[0].data.labels}"
       branch: "agent/{context.agent.name}/{now}"
 ```
 
@@ -132,14 +132,14 @@ Bindings have access to the full [task context](task-context.md):
 ```yaml
 bindings:
   # From structured agent input parameters
-  project_id: "context.input[0].project_id"
+  project_id: "context.input[0].data.project_id"
 
   # From the authenticated user
   user_id: "context.user.id"
   user_email: "context.user.email"
 
   # From a previous capability result
-  branch_name: "context.capabilities.git_create_branch.outputs[0].name"
+  branch_name: "context.capabilities.git.create_branch.outputs[0].name"
 
   # From agent metadata
   agent_name: "context.agent.name"
@@ -162,8 +162,8 @@ capabilities:
     bindings:
       # The customer_id is always sourced from the validated ticket context,
       # never from LLM output — preventing prompt injection attacks.
-      customer_id: "context.capabilities.zendesk_fetch_ticket.outputs[0].customer_id"
+      customer_id: "context.capabilities.zendesk.fetch_ticket.outputs[0].customer_id"
     before:
-      - assert: "context.capabilities.zendesk_fetch_ticket.count_successful > 0"
+      - assert: "context.capabilities.zendesk.fetch_ticket.count_successful > 0"
         deny_message: "Ticket must be fetched before issuing a refund."
 ```

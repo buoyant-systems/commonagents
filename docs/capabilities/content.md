@@ -2,72 +2,33 @@
 id: content
 sidebar_position: 2
 title: Content
-description: The unified ContentPart model for task input and output — inline text and mount file references.
+description: Prose, and the files a message refers to — the mount references that carry everything that is not text.
 ---
 
 # Content
 
-Tasks and agents often need to process text and varying forms of multimedia. To provide a standardised interface for sending this input to agents (and receiving it from them), they interact via a unified generic content model comprised of `ContentPart`s. The `message` on every task input and output is a `list[ContentPart]`.
+A message's conversational content is **prose**: the `message` of its [TaskIO](./task-io.md), and nothing else. Everything else a message carries is either a value of the agent's own schema or a **file**, which lives in the agent's [mount](../resources/mount.md) and is named by reference.
 
-A text string and a 10&nbsp;GB video segment are both represented as `ContentPart`s, differing only by their properties.
+A text string and a 10 GB video are therefore carried differently, and deliberately: one is written in the message, the other is put in the mount and referred to. This is a strict **pass-by-reference** paradigm for anything that is not prose.
 
-To prevent task objects and event histories from growing unboundedly, inline content is bounded: a `ContentPart`'s `text` field MUST NOT exceed **100&nbsp;KB (100,000 bytes)**. Text beyond this budget IS file content: it MUST be uploaded to the agent's [mount](../resources/mount.md) and passed as a `file` reference. Implementations MUST reject oversized text with a corrective error, never transform it implicitly — and since mounts are optional, an agent without a mount cannot accept text beyond the inline budget at all. A part's `metadata` MUST NOT exceed 8&nbsp;KB serialised: metadata carries small annotations, never payloads. This enforces a strict **pass-by-reference** paradigm for large data.
+## Bounds
 
-## ContentPart Schema
+`message` MUST NOT exceed **100 KB (100,000 bytes)**. Text beyond that budget IS file content: it MUST be placed in the mount and handed over as a file reference. An implementation MUST refuse oversized prose with a corrective error and never transform it implicitly — and since mounts are optional, an agent without one cannot accept text beyond the budget at all.
 
-```yaml
-mimeType: str
-text: str | None
-file: str | None
-sizeBytes: int | None
-metadata: object | None
-```
+## File references
 
-Content takes exactly two forms — inline `text` or a `file` reference. A `file` reference names a mount root and never a remote host: there is no form that fetches from somewhere else, because every object a model can see lives in the receiving agent's mount and is referenced from there.
+A file reference is a URI whose scheme is its mount root — `task://report.pdf`, `workspace://brief.pdf` — and it names a file in the **receiving agent's own mount**. There is no form that fetches from somewhere else: every object a model can see lives in the mount it reads from.
 
-The `file` field is a file reference in the **receiving agent's mount**, a URI whose scheme is its root (e.g. `task://report.pdf`; see [Mount](../resources/mount.md)), and is the canonical form for all non-text content. All binary data shown to a model MUST be served from the agent's own mount: files are uploaded (or copied) into the mount first, then referenced by name. The runtime resolves `file` parts against the mount per LLM request — content bytes and transient signed URLs are never persisted in task state, and a content hash is captured at reference time for auditing. When content crosses a task boundary (e.g. a sub-task's media output routed to its parent, or a file forwarded to a delegated agent), the runtime MUST copy the object into the recipient's mount at ingestion and re-reference it by `file` name; a reference outside the receiving agent's mount MUST NOT be forwarded to a model.
-
-### Text input (inline)
-
-If the `ContentPart` represents inline text within the 100&nbsp;KB budget, the `text` field MAY be populated directly. The `mimeType` MUST be set to `text/plain`.
-
-```json
-{
-  "mimeType": "text/plain",
-  "text": "Please summarise the attached document."
-}
-```
-
-### Text input (reference)
-
-If the text exceeds the 100&nbsp;KB inline budget (e.g. a large document or system log), it MUST first be uploaded into the mount and passed as a `file` reference instead of using the `text` field.
-
-```json
-{
-  "mimeType": "text/plain",
-  "file": "task://large_prompt.txt",
-  "sizeBytes": 56000
-}
-```
-
-### Media input (file reference)
-
-If the `ContentPart` represents a file or media object, the `file` field MUST be populated with its reference URI, and `mimeType` with the media type. `sizeBytes` MAY be populated.
-
-```json
-{
-  "mimeType": "video/mp4",
-  "file": "task://sample.mp4",
-  "sizeBytes": 10485760
-}
-```
-
-*In-memory file passing (e.g. `bytes: [...]`) is intentionally omitted from the core spec. Implementations MUST pass files by `file` reference to prevent message sizes from crashing runtime processors or breaking event-tracking limits.*
+1. An **input** hands files over through the well-known `attachments` key, and through any parameter the agent declares as a file. These are the positions an implementation knows to be references, and it is what lets one be placed where the recipient can read it.
+2. When content crosses a task boundary — a file forwarded to an agent a task delegates to — the implementation MUST copy the object into the recipient's mount and give the recipient a reference that resolves there. A reference outside the receiving agent's mount MUST NOT be put in front of a model.
+3. An implementation resolves references in these declared positions only. A reference an agent writes **into its prose** is text: it is how an agent tells a reader which of its files to look at, and the reader fetches it from the task's own files.
+4. Bytes are never carried inline. In-memory passing (`bytes: [...]`) is deliberately absent: it is what makes a message large enough to break the transports and the event history that carry it.
 
 ## Using content in CEL conditions
 
-Because all inputs and outputs conform to this schema, deterministic capability `conditions` and agent [guardrails](middleware.md) can assert against these structures using standard CEL properties:
+Because every message has the same shape, deterministic capability `conditions` and agent [guardrails](middleware.md) can assert against it with ordinary CEL:
 
-- **Restrict file size:** `size(i) > 0 && i[0].sizeBytes < 15000000` (file inputs under 15&nbsp;MB)
-- **Restrict file type:** `size(i) > 0 && i[0].mimeType.startsWith("image/")` (only images)
-- **Require a document input:** `size(i) > 0 && has(i[0].file)` (require an attached file reference)
+- **Require prose:** `size(context.input[0].data.message) > 0`
+- **Bound the prose:** `size(context.input[0].data.message) < 10000`
+- **Require a file:** `size(context.input[0].data.attachments) > 0`
+- **Restrict what was handed over:** `context.input[0].data.attachments.all(f, f.endsWith(".pdf"))`

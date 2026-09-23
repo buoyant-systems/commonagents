@@ -59,8 +59,8 @@ context.agent.name.startsWith("prod_")
 context.user.email.endsWith("@example.com")
 
 # Map/list access
-context.input[0].ticket_id
-context.capabilities.zendesk_fetch_ticket.outputs[0].status
+context.input[0].data.ticket_id
+context.capabilities.zendesk.fetch_ticket.outputs[0].status
 
 # Arithmetic
 context.llm.tokens.total < 100000
@@ -97,7 +97,7 @@ Pauses execution and requires the specified user to approve or deny the action. 
 ```yaml
 # Require the task owner to review before a write capability executes
 - assert: review(context.user.id)
-  match: write_file
+  condition: 'action == "write_file"'
 
 # Require a specific admin to review high-risk operations
 - assert: review("admin@example.com")
@@ -110,25 +110,37 @@ When an agent's `mount` list is non-empty, the following functions are available
 
 Every reference these functions take or return is a URI whose scheme is the file's root — `"workspace://report.pdf"`, `"agent://skill.md"`, `"task://output.png"`. Because `//` opens a line comment in CEL, a reference MUST be written as a quoted string literal.
 
-### `mount.read(ref: string) -> handle`
+Each function names the operation it performs. Nothing about a value decides what happens to it, so what a tool can do to a file is read off its expression rather than traced through its dataflow.
 
-Stats a file in the agent's mount and returns a lazy handle (`{file, mime_type, size_bytes, hash}`). Content is never fetched into the expression; a handle in the action's result becomes a context attachment.
+### `mount.attach(ref: string) -> string`
+
+Delivers the file's content into the model's context, resolved on the next request, and returns `ref`. Content is never fetched into the expression. This is the ONLY way a file's content reaches the model.
+
+Attachment is an effect of the call, as a write is: an evaluated call attaches even where its returned reference is discarded, and a call the expression does not evaluate — an untaken branch, or an operand a short-circuit skipped — attaches nothing.
 
 ```yaml
 execute:
   cel:
-    expression: mount.read("agent://_memory/" + input.key)
+    expression: mount.attach("agent://_memory/" + input.key)
 ```
 
-### `mount.write(ref: string, content: string | handle) -> handle`
+### `mount.stat(ref: string) -> handle`
 
-Writes a file and returns its handle. `content` is a string, or a handle for a server-side copy. The two references MAY name different roots, which is how a file moves between mount scopes.
+Returns what the mount knows about a file (`{file, mime_type, size_bytes, hash}`) without showing it to anyone.
+
+### `mount.write(ref: string, content: string) -> string`
+
+Writes `content` — a string, and only a string — to `ref`, and returns `ref`.
 
 ```yaml
 execute:
   cel:
     expression: mount.write("agent://_memory/" + input.key, input.value)
 ```
+
+### `mount.copy(src: string, dst: string) -> string`
+
+Copies a file server-side and returns `dst`. The two references MAY name different roots, which is how a file moves between mount scopes.
 
 ### `mount.list() -> list[string]`
 
@@ -159,11 +171,14 @@ post_attachment({"document": "workspace://reports/summary.pdf"})
 | `context` / `c` | ✅ | ✅ | ✅ | ✅ | |
 | `input` / `i` | ✅ (before+after) | ✅ (before) | ✅ | | |
 | `output` / `o` | ✅ (after) | ✅ (after) | | | |
+| `action` | ✅ | ✅ (empty) | | | |
 | `now` | ✅ | ✅ | ✅ | | |
 | `c.cap` | ✅ | ✅ | ✅ | ✅ | |
 | `review()` | ✅ | ✅ | ✅ | | |
-| `mount.read()` | | | ✅ | | |
+| `mount.attach()` | | | ✅ | | |
+| `mount.stat()` | | | ✅ | | |
 | `mount.write()` | | | ✅ | | |
+| `mount.copy()` | | | ✅ | | |
 | `mount.list()` | | | ✅ | | |
 | `<capability>()` | ✅ | ✅ | | | ✅ |
 | `answer()` | ✅ (before) | ✅ (before) | | | |

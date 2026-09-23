@@ -161,7 +161,7 @@ A handle NEVER carries a credential. Credentials come only from its two member a
 | Non-secret provider config — base URL, project, region, tenant | A public field: `{connection('p').base_url}` |
 | A shared secret that is not the bearer token, e.g. a webhook HMAC key | A named secret field: `{connection('p').service_auth().webhook_secret}` |
 | A fact about the calling user that the tool needs — their id, their email | A parameter bound to `context.user.id` or `context.user.email` |
-| Structured input from the caller | The agent's `parameters` schema, bound via `context.input[0].<key>` |
+| Structured input from the caller | The agent's `parameters` schema, bound via `context.input[0].data.<key>` |
 | Something the model should reason about | A plain parameter, LLM-generated |
 
 Who the agent acts as is not in this table, because nothing supplies it. The row above reads `context.user` and passes it to a tool as data; it does not choose whose identity is there, and that identity is the one `.user_auth()` returns.
@@ -214,7 +214,7 @@ events:
 capabilities:
   my_tool:
     bindings:
-      repo_id: "context.input[0].repo_id"   # sealed — allow list immutable
+      repo_id: "context.input[0].data.repo_id"   # sealed — allow list immutable
       # assignee: not bound → starts empty; grows as LLM calls create_issue
 ```
 

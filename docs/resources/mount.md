@@ -63,13 +63,13 @@ Because `//` opens a line comment in CEL, a reference in a CEL expression MUST b
 
 When an agent's `mount` list is non-empty:
 
-- **CEL I/O functions** — `mount.read()`, `mount.write()` and `mount.list()` are available in CEL tool expressions.
+- **CEL I/O functions** — `mount.attach()`, `mount.stat()`, `mount.write()`, `mount.copy()` and `mount.list()` are available in CEL tool expressions.
 - **File references** — capability parameters declared `type: file` accept reference URIs, so files pass between capabilities without their contents entering the conversation.
 - **Multimedia output** — when `model_capabilities` includes `image_generation`, `audio_generation` or `video_generation`, the runtime writes generated media to the mount. These capabilities **require** `task` in `mount`.
 
 ## Additional `mount.*` values
 
-`mount.read()`, `mount.write()` and `mount.list()` are the whole of the mount surface this specification defines.
+`mount.attach()`, `mount.stat()`, `mount.write()`, `mount.copy()` and `mount.list()` are the whole of the mount surface this specification defines.
 
 An implementation MAY expose further values under the `mount.*` namespace. What those are — and whether there are any — is implementation-defined and MUST be documented by the implementation; a manifest that uses one is portable only to implementations that publish the same value.
 
@@ -79,9 +79,13 @@ Whatever an implementation exposes, it MUST NOT expose a value that reaches beyo
 
 | Function | Description |
 |----------|-------------|
-| `mount.read(ref)` | Stat a file and return a lazy **handle** (`{file, mime_type, size_bytes, hash}`). Content is never fetched into the expression. A handle in the action's result becomes a context attachment, delivered to the model on the next request. |
-| `mount.write(ref, content)` | Write a file and return its handle. `content` is a string, or a handle for a server-side copy. The two references MAY name different roots, which is how a file moves between scopes. |
+| `mount.attach(ref)` | Deliver the file's content into the model's context, resolved on the next request. Content is never fetched into the expression. Returns `ref`. |
+| `mount.stat(ref)` | Return what the mount knows about a file — `{file, mime_type, size_bytes, hash}` — without showing it to anyone. |
+| `mount.write(ref, content)` | Write `content`, a string and only a string, to `ref`. Returns `ref`. |
+| `mount.copy(src, dst)` | Copy a file server-side. The two references MAY name different roots, which is how a file moves between scopes. Returns `dst`. |
 | `mount.list()` | List the agent's files as sorted reference URIs, across every enabled root. |
+
+Attachment is an effect of the CALL, as a write is. It follows evaluation rather than dataflow: a call the expression evaluates attaches even where its returned reference is discarded, a call it does not evaluate attaches nothing — an untaken branch, or an operand a short-circuit skipped — and an expression that attaches and then fails leaves the attachment made.
 
 These are available **only** in CEL tool `expression` fields — not in middleware, bindings, or guardrails. There are no built-in file capabilities: an agent's model can read, list or write only through a tool the author wrote against these functions and the agent explicitly granted.
 
@@ -94,7 +98,7 @@ Two unrelated things are settled about a mount operation. **Who decided it** set
 - **User-decided** — a file the user uploads and sends as input. The user made that decision, so no capability is required.
 - **LLM-decided** — the model reading, listing or writing at its own initiative, which is a privilege granted like any other capability.
 
-This is the axis `model_capabilities` reasons about: a user's attachment and a capability's `mount.read()` are gated identically on the way into the model's context.
+This is the axis `model_capabilities` reasons about: a user's attachment and a capability's `mount.attach()` are gated identically on the way into the model's context.
 
 An implementation MAY deliver the text a non-text format carries in place of withholding it: the words in a PDF or a word-processor document are text, and text needs no declared modality. Where it does, it MUST tell the model that what it received is an extract rather than the document. Which formats an implementation reads this way is implementation-defined. An agent that requires the document itself declares the media-understanding capability for it, and that declaration takes precedence.
 
@@ -149,7 +153,7 @@ actions:
     execute:
       cel:
         expression: >
-          mount.read("agent://_memory/" + input.key)
+          mount.attach("agent://_memory/" + input.key)
 ```
 
 Memory under `agent://` persists across every task the agent runs. The same tool written against `task://` would give the agent a memory that lasts one conversation.

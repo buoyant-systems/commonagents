@@ -111,7 +111,7 @@ headers:
 **Expression fields** — middleware assertions, binding values, guardrail conditions, transforms, event `receive.filter` — take a CEL expression directly as the field value, with no surrounding string to interpolate into. The entire field is evaluated as logic:
 
 ```yaml
-assert: "context.capabilities.fetch_ticket.count_successful > 0"
+assert: "context.capabilities.zendesk.fetch_ticket.count_successful > 0"
 ```
 
 The difference is in the field type. Interpolation-capable fields use `{...}` to embed a reference into a string; expression fields are pure CEL. See [CEL Reference](./reference/cel.md).

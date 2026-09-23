@@ -123,7 +123,7 @@ A denial, or an error handled with `on_error: fail_call`, discards the event: no
 
 ## Reshaping Event Input
 
-The capability's `after` middleware runs once the event is formatted, before it is committed. There, `output` is the input the event produced — its `message` and parameters — and a [transform](middleware.md#transform) replaces it. Use `has(event)` to apply it only to event-originated turns:
+The capability's `after` middleware runs once the event is formatted, before it is committed. There, `output` is the input the event produced — its `message` and parameters — and a [transform](middleware.md#transform) replaces it: the expression's value is the whole of it, so name every field to keep. Use `has(event)` to apply it only to event-originated turns:
 
 ```yaml
 capabilities:
@@ -131,7 +131,8 @@ capabilities:
     after:
       - transform: >-
           has(event)
-            ? output.put('message', [{'mimeType': 'text/plain', 'text': '[ACTION REQUIRED]'}] + output.message)
+            ? {'message': [{'mimeType': 'text/plain', 'text': '[ACTION REQUIRED]'}] + output.message,
+               'pr_number': output.pr_number}
             : output
 ```
 

@@ -70,7 +70,7 @@ Evaluates a CEL expression whose return value **replaces** what the LLM sees. Th
 - transform: "{'id': output.id, 'status': output.status, '_note': 'Credentials redacted.'}"
 
 # Add context for the LLM
-- transform: "output.put('_note', 'This config applies to new tasks only.')"
+- transform: "{'config': output, '_note': 'This config applies to new tasks only.'}"
 ```
 
 ## Filters

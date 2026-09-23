@@ -31,7 +31,7 @@ enabled: bool
 4. **`cron`** — Defines the trigger cadence as a standard 5-field cron expression (minute hour day-of-month month day-of-week). Extended 6-field (seconds) expressions are not defined by this specification.
 5. **`timezone`** — When present, the cron expression is evaluated in this IANA timezone. When absent, UTC applies.
 6. **`owner`** — Identifies the user associated with all tasks created by this schedule, used for identity and access control purposes.
-7. **`inputs`** — When present, passed as the unified input for each scheduled task. The well-known `message` key (type `list[ContentPart]`) provides the conversational input. Additional keys satisfy the agent's `parameters` schema. Required agent parameters must be present. `message` MUST be present either in `inputs` or via a `default` in the agent's `parameters` schema; if neither exists, the schedule MUST be rejected.
+7. **`inputs`** — When present, passed as the unified input for each scheduled task. The well-known `message` key (type `str`) provides the conversational input. Additional keys satisfy the agent's `parameters` schema. Required agent parameters must be present. `message` MUST be present either in `inputs` or via a `default` in the agent's `parameters` schema; if neither exists, the schedule MUST be rejected.
 8. **`enabled`** — When `true`, the schedule is active and the runtime evaluates it. When `false`, the schedule is inactive.
 
 ## Status

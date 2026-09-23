@@ -80,7 +80,7 @@ exposes:
 
 6. **`model`** — When present, specifies the model the runtime should use for this agent.
 7. **`priority`** — When present, specifies the scheduling priority for tasks created from this agent.
-8. **`mount`** — The list of storage mount scopes the agent addresses. An **absent** field defaults to `["task"]` — task scope is where a user's attachment lands, where generated media is written, and where a delegated result arrives, so an agent that says nothing about files still receives them. An **explicit empty list** is the only way to say no mount access: `mount.*` template variables and the `mount.read()`/`mount.write()`/`mount.list()` CEL functions are then unavailable, and file references do not resolve. The two MUST stay distinguishable wherever the document is carried. Each entry contributes one virtual root that files are referenced under. An unrecognised entry MUST be rejected, and so MUST a repeated one. See [Mount](mount.md).
+8. **`mount`** — The list of storage mount scopes the agent addresses. An **absent** field defaults to `["task"]` — task scope is where a user's attachment lands, where generated media is written, and where a delegated result arrives, so an agent that says nothing about files still receives them. An **explicit empty list** is the only way to say no mount access: `mount.*` template variables and the `mount.*` CEL functions are then unavailable, and file references do not resolve. The two MUST stay distinguishable wherever the document is carried. Each entry contributes one virtual root that files are referenced under. An unrecognised entry MUST be rejected, and so MUST a repeated one. See [Mount](mount.md).
    - `"workspace"` — the workspace's shared scope, referenced as `workspace://name`. Every agent enabling it addresses the same files.
    - `"agent"` — this agent's own scope, referenced as `agent://name`. Persists across every task the agent runs.
    - `"task"` — the running task's scope, referenced as `task://name`. Confined to one conversation.
@@ -102,9 +102,9 @@ exposes:
     - `required` — a list of names on the parameters object that the caller must supply a value for. A name it does not carry may be omitted, and is null when it is.
     - A property **with** a `default` has it supplied whenever nothing else does, whether or not it is required.
     - `require_binding` — a list of names, a **validation constraint**: the parent agent invoking this sub-agent must supply a binding for each. Without a binding the configuration is invalid. It is the binding that hides the parameter from the LLM.
-    - `message` is a **well-known key** of type `list[ContentPart]`. It is the primary conversational content for a task turn. `message` does not need to be declared in the schema — it is implicitly part of every input. An agent MAY declare `message` in its schema solely to specify a `default` value.
-    - `attachments` is the **second well-known key**, of type `list[str]`, each entry a file reference in the agent's own mount written `{scope}://{name}` (see [Mount](mount.md)). It is a key of the input, so it reaches an agent by every route an input does. It is available only to an agent whose `mount` is non-empty — an agent addressing no mount holds no reference — and such an agent MUST NOT declare it even to give it a default. Each entry becomes a `file` content part on the input's `message`, making it an attachment the receiving model is offered, subject to that agent's own input modalities (see [Content](../capabilities/content.md)). An agent wanting a file as data instead declares an ordinary `type: file` parameter, which its model never sees unless a capability reads it.
-    - **These two names are reserved**, and a schema MAY declare either for one purpose only: to give it a `default`. A declaration carrying anything else MUST be rejected. No other name is reserved.
+    - `message` is a **well-known key** of type `str`. It is the prose a message carries, and the primary conversational content of a task's conversation. `message` does not need to be declared in the schema — it is implicitly part of every input. An agent MAY declare `message` in its schema solely to specify a `default` value.
+    - `attachments` is the **second well-known key**, of type `list[str]`, each entry a file reference in the agent's own mount written `{scope}://{name}` (see [Mount](mount.md)). It is a key of the input, so it reaches an agent by every route an input does. It is available only to an agent whose `mount` is non-empty — an agent addressing no mount holds no reference — and such an agent MUST NOT declare it even to give it a default. Each entry is put in front of the receiving model, making it an attachment that model is offered, subject to that agent's own input modalities (see [Content](../capabilities/content.md)), and the input keeps the references it named under `attachments` ([TaskIO](../capabilities/task-io.md)). An agent wanting a file as data instead declares an ordinary `type: file` parameter, which its model never sees unless a capability reads it.
+    - **These two names are reserved**, and a schema MAY declare either for one purpose only: to give it a `default`. A declaration carrying anything else MUST be rejected. No other name is reserved. `exposes` MUST NOT publish either.
     - Both follow the same required/optional rule as every other parameter, and there is no rule above it: a parameter is required when `required` names it, and its value may come from a capability **binding**, a `default`, or the caller; if nothing supplies one, a required parameter is an error and an unrequired one is null. A capability MAY bind either name. `attachments` carries an empty-list default by construction and is never required; `message` is required only where nothing supplies it. It follows that an agent every one of whose parameters is defaulted or bound accepts an input carrying **nothing at all** — being called is the whole of the instruction — and an implementation MUST NOT impose a minimum on what an input must contain, nor discard one for carrying no `message`.
 
 ### Capabilities
@@ -143,14 +143,16 @@ When a capability key references another agent, the runtime presents it to the L
 
 ```
 analyst.send("summarise this")
-analyst.send("and this one", ["workspace://contract.pdf"]).reply(task_id)
+analyst.send("and this one", ["workspace://contract.pdf"]).reply_to(task_id)
 ```
 
-`send` supplies the sub-agent's input — `message` first, then `attachments`, then its own declared parameters — so a parent hands files over exactly as any caller of that agent would, and delegation adds no key of its own. `reply` names an existing child to continue instead of creating one; it is a call rather than an argument so that it cannot collide with a name the sub-agent declared. The two MAY be written in **any order** — a capability call is a value the script builds, so nothing has happened when the next is read.
+`send` supplies the sub-agent's input — `message` first, then `attachments`, then its own declared parameters — so a parent hands files over exactly as any caller of that agent would, and delegation adds no key of its own. `reply_to` names an existing child to continue instead of creating one; it is a call rather than an argument so that it cannot collide with a name the sub-agent declared. The two MAY be written in **any order** — a capability call is a value the script builds, so nothing has happened when the next is read.
 
 When the call is made, a child task is created that runs autonomously; its output or error is returned to the parent as a capability result.
 
-A file passed in `attachments` is a reference and never bytes. It reaches the child as a `file` content part on its input message, so it is subject to the child's own input modalities exactly as any other content is — a file whose modality the child has not declared is named to it and does not reach it as the document it is (see [Mount](mount.md)). A reference passed to a parameter the sub-agent declares `type: file` is an ordinary input value instead, for the sub-agent's own capabilities to act on. Either MAY be supplied by a binding rather than by the model, which is how a parent hands over a file it chose rather than one the model named.
+A delegation offers two **actions**: `send`, above, and `describe`, which answers with the sub-agent's current parameters and creates nothing. Each is a capability of its own, named and recorded exactly as a tool's actions are — `analyst.send` and `analyst.describe` (see [Task Context](../capabilities/task-context.md#capability-keys)). `reply_to` is not an action: it qualifies a `send`.
+
+A file passed in `attachments` is a reference and never bytes. It reaches the child as an attachment of its input, so it is subject to the child's own input modalities exactly as any other content is — a file whose modality the child has not declared is named to it and does not reach it as the document it is (see [Mount](mount.md)). A reference passed to a parameter the sub-agent declares `type: file` is an ordinary input value instead, for the sub-agent's own capabilities to act on. Either MAY be supplied by a binding rather than by the model, which is how a parent hands over a file it chose rather than one the model named.
 
 A reference given to the child MUST resolve in the **child's** mount, because a reference only ever names the mount of the agent holding it. See [Content](../capabilities/content.md) for what crossing a task boundary requires of the reference, and [Mount](mount.md) for the scopes one can name.
 
@@ -189,7 +191,7 @@ prompt: |
   Open pull requests, push commits, and address review feedback.
 
 model: "gemini/gemini-2.5-flash"
-mount: [agent]   # mount.read()/mount.write() enabled; files are agent://name
+mount: [agent]   # mount.* CEL functions enabled; files are agent://name
 
 limits:
   max_llm_turns: 20
