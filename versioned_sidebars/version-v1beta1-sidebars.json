@@ -13,8 +13,7 @@
         "resources/tool-runtimes",
         "resources/mount",
         "resources/bundle",
-        "resources/schedule",
-        "resources/trigger"
+        "resources/schedule"
       ]
     },
     {
@@ -22,12 +21,14 @@
       "label": "Task Lifecycle",
       "collapsed": false,
       "items": [
+        "capabilities/task-lifecycle",
         "capabilities/task-context",
         "capabilities/task-io",
         "capabilities/content",
         "capabilities/middleware",
         "capabilities/bindings",
         "capabilities/events",
+        "capabilities/awaited-tasks",
         "capabilities/task-status"
       ]
     },
@@ -40,6 +41,7 @@
         "reference/cel",
         "reference/parameters"
       ]
-    }
+    },
+    "proposed"
   ]
 }

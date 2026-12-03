@@ -16,7 +16,6 @@ const sidebars: SidebarsConfig = {
         'resources/mount',
         'resources/bundle',
         'resources/schedule',
-        'resources/trigger',
       ],
     },
     {
@@ -24,12 +23,14 @@ const sidebars: SidebarsConfig = {
       label: 'Task Lifecycle',
       collapsed: false,
       items: [
+        'capabilities/task-lifecycle',
         'capabilities/task-context',
         'capabilities/task-io',
         'capabilities/content',
         'capabilities/middleware',
         'capabilities/bindings',
         'capabilities/events',
+        'capabilities/awaited-tasks',
         'capabilities/task-status',
       ],
     },
@@ -43,6 +44,7 @@ const sidebars: SidebarsConfig = {
         'reference/parameters',
       ],
     },
+    'proposed',
   ],
 };
 

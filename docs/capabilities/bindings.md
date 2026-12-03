@@ -2,12 +2,12 @@
 id: bindings
 sidebar_position: 2
 title: Bindings
-description: CEL binding expressions that deterministically inject capability parameters, bypassing LLM generation.
+description: "`{…}` templates on an agent capability that supply parameter values the model never sees."
 ---
 
 # Bindings
 
-Bindings are CEL expressions declared on an agent's capability configuration that deterministically inject parameter values into capability calls, **bypassing LLM generation** for those parameters.
+Bindings are `{…}` templates on an agent's capability configuration that inject parameter values into capability calls deterministically. The model does not generate a bound parameter.
 
 They enforce that sensitive or security-critical values (user IDs, account numbers, repository paths) always come from trusted task context rather than model output.
 
@@ -19,25 +19,34 @@ Bindings are declared in the `bindings` map of a [Capability](../resources/agent
 capabilities:
   github_file:
     bindings:
-      owner: "context.input[0].data.owner"       # from agent parameters
-      token: "context.user.id"              # from authenticated user
-  zendesk:
+      owner: "{context.input[0].data.owner}"     # from agent parameters
+      branch: "main"                             # a literal
+  helpdesk:
     bindings:
       ticket_id: "{context.input[0].data.ticket_id}"
       customer_email: "{context.user.email}"
       labels: "{context.input[0].data.labels}"
-      branch: "agent/{context.agent.name}/{now}"
+      max_results: "50"
+      note: "agent/{context.agent.name}/{now()}"
 ```
 
-Each key MUST correspond to an explicitly declared `parameters` field in the tool schema. A value is a template: each `{...}` token is a CEL expression evaluated against the [task context](task-context.md), and text outside a token is literal.
+Each key names a parameter the capability takes: a parameter the tool declares at its root, on an action or on an event; a parameter a sub-agent declares; or one of the well-known keys `message` and `attachments`.
 
-A binding carries the **type** its expression produced. A value that is exactly one `{expression}` delivers that result with its type intact — for example `labels` above is a list. A value carrying literal text around the token, or more than one token, is composition and produces a string, as `branch` above does. An implementation MUST NOT render a non-string result back into text.
+A value is a template. Each `{...}` token is a CEL expression evaluated against the [task context](task-context.md), and text outside a token is literal.
+
+A binding carries a **type**:
+
+- A value that is exactly one `{expression}` delivers that result with its type intact. `labels` above is a list.
+- A value with literal text around a token, or more than one token, is composed and produces a string, as `note` above does. An implementation MUST NOT render a non-string result back into text.
+- A value with no token is a **literal**, read as its parameter's type. For a `string` or `file` parameter it is the text as written. For any other type it is read as JSON, so `5`, `true` and `["a","b"]` bind a number, a boolean and a list. `max_results` above binds the number 50 where the parameter is declared `integer`. An implementation MUST refuse at save a literal that is not a value of its parameter's type, or that breaks one of the parameter's constraints.
 
 ## Evaluation
 
-Bindings are evaluated **synchronously before** the capability is delegated to the LLM. The evaluated values are merged with any LLM-provided parameters, with bindings taking precedence.
+A bound parameter is removed from the schema the model is shown when the task is created. The model never sees it, and a model call that passes it MUST be refused, as a call passing an undeclared parameter is.
 
-When `require_binding` names a parameter in the tool schema, the binding is the only permitted value source. When a parameter has a binding, any attempt by the LLM to override it is ignored.
+Binding values are evaluated on every call the model makes to the capability, after the capability's `before` steps have run. One evaluation reads the time once, so every `now()` in a call's bindings returns the same instant.
+
+Every bound value is checked against its parameter's type and constraints, as any argument is ([Parameter Pipeline](../reference/parameters.md)). A binding that fails to evaluate, or whose value fails the check, is a **binding error**. It is an infrastructure error: the call is not made, the task fails its turn (see [Task Lifecycle](task-lifecycle.md#errored)), and the model never sees it. `guardrails.on_error` decides what the caller is told ([Middleware](middleware.md#a-failed-task)). A binding that reads a context key the task does not have, such as an input parameter that was never supplied, fails the same way.
 
 ## `require_binding`
 
@@ -55,97 +64,84 @@ parameters:
   require_binding: ["user_id"]   # Agent MUST bind it; invalid config otherwise
 ```
 
-`require_binding` is a **tool-side validation constraint**. It is enforced at agent save time — any agent that references this tool without providing a binding for a named parameter is rejected by the API server.
+`require_binding` is a save-time rule. Every name it lists MUST be a declared property. An implementation MUST refuse at save an agent that references the tool without a binding for each named parameter.
 
-Note: it is the **binding** (not this list) that hides the parameter from the LLM and seals its action allow list entry. A binding can exist for a parameter `require_binding` does not name — it will still be hidden and sealed. A named parameter with no binding is an invalid configuration that the runtime MUST error on.
+An agent's own `parameters` MAY declare `require_binding` too. A parent agent that delegates to it MUST then bind each named parameter, and the parent's model is not shown the list.
+
+`require_binding` neither hides a parameter nor seals its action allow list entry; the binding does both. A parameter that `require_binding` does not name is hidden and sealed in the same way when the agent binds it.
+
+## Bindings and awaited tasks
+
+No binding applies to [`tasks.<handle>.reply`](awaited-tasks.md#giving-a-follow-up-input). A follow-up input takes only `message` and `attachments`, and none of the parameters a binding fills.
 
 ## How Bindings Scope Events
 
-All tool parameters (root, per-action, per-event) share a single **action allow list** namespace keyed by parameter name. `receive.filter` expressions reference `parameters.*` from this allow list to scope event routing.
-
-Agent bindings contribute to the allow list directly. A binding on `owner` adds the bound value to the allow list for `owner`, making it available for any event filter that references `parameters.owner`. The allow list matches on text, a binding with a non-text type is rendered to a string first.
+A tool's `receive.filter` expressions read its [action allow list](../reference/parameters.md#action-allow-list): the values recorded for each parameter name during the task. A binding **seals** its parameter's entry to the bound value, so the entry cannot grow from the model's action calls. The entry is sealed when the binding is first evaluated, on the model's first call to one of the tool's actions; until then it is empty. That page specifies how values are recorded and how filters read them.
 
 ```yaml
 # Tool manifest (excerpt)
 parameters:
   type: object
   properties:
-    owner: { type: string }
-    repo:  { type: string }
+    owner: { type: string, description: "The repository owner." }
+    repo:  { type: string, description: "The repository name." }
   required: ["owner", "repo"]
   require_binding: ["owner", "repo"]
 
 events:
   - name: comment
+    message: "New comment: {event.payload.comment.body}"
     receive:
       webhook:
         filter: >
-          event.payload.repository.owner.login == parameters.owner
-          && event.payload.repository.name == parameters.repo
+          event.payload.repository.owner.login in parameters.owner
+          && event.payload.repository.name in parameters.repo
 
 # Agent manifest
 capabilities:
   github_pr:
     bindings:
-      owner: "buoyant-systems"   # binding hides 'owner' from LLM and seals its allow list
-      repo:  "agent-mesh"        # binding hides 'repo' from LLM and seals its allow list
+      owner: "acme"      # hides 'owner' from the LLM and seals its allow list entry
+      repo:  "website"   # hides 'repo' from the LLM and seals its allow list entry
 ```
 
-The binding is what seals the allow list — the set is fixed and cannot grow from LLM action calls. Events are scoped to exactly the bound value from task start.
-
-A binding can exist for a parameter `require_binding` does not name, and the parameter will still be hidden from the LLM and its allow list entry will still be sealed. `require_binding` only enforces at validation time that the binding is not accidentally omitted.
-
-Parameters named in `require_binding` are particularly well-suited for event filters: they guarantee that the agent configuration is always valid (binding present), and the binding itself ensures the value is reliably agent-controlled and the event scope cannot drift as the task progresses.
-
-```yaml
-# Tool manifest (excerpt)
-parameters:
-  type: object
-  properties:
-    owner: { type: string }
-    repo:  { type: string }
-  required: ["owner", "repo"]
-  require_binding: ["owner", "repo"]
-
-events:
-  - name: comment
-    receive:
-      webhook:
-        filter: >
-          event.payload.repository.owner.login == parameters.owner
-          && event.payload.repository.name == parameters.repo
-
-# Agent manifest
-capabilities:
-  github_pr:
-    bindings:
-      owner: "buoyant-systems"   # scopes actions AND events to this org
-      repo:  "agent-mesh"        # scopes actions AND events to this repo
-```
-
-The agent only receives `comment` events from `buoyant-systems/agent-mesh` — automatically, from the binding.
+Once the model first calls one of the tool's actions, the task receives `comment` events from `acme/website` only, and the scope cannot drift.
 
 ## CEL Context for Bindings
 
-Bindings have access to the full [task context](task-context.md):
+A binding expression can read:
+
+| Root | Description |
+|---|---|
+| `context` | The [task context](task-context.md): `agent`, `user`, `llm`, `capabilities`, `input` and `output`. `context.middleware` is not available. |
+| `runtime` | Runtime metadata |
+| `now()` | The current UTC time as an ISO 8601 string |
+| `connection.consents()` | The connections the task holds consent for, sorted |
+| `mount.*` values | The implementation-defined mount values that tool templates read ([Mount](../resources/mount.md#additional-mount-values)). Present only when the agent's `mount` list is non-empty. |
+
+A binding is evaluated in the task that makes the call. A binding on a delegation capability therefore reads the parent's `mount.*` values, and the child receives them as ordinary parameter values.
+
+A binding cannot read `input`, `output`, `parameters` or `session`. It cannot wait, so `review()`, `wait()` and `wait_relative()` are not available. It cannot read a connection, so `connection('x')` and `connection.exists()` are not available. It cannot call the `mount.*()` functions. An implementation MUST refuse at save a binding that uses any of these. It MUST also refuse at save a binding that reads a `mount.*` value when the agent's `mount` list is empty.
+
+An implementation MUST also refuse at save a `context.capabilities` path that names no capability the agent declares, and a `context.input[N].data.<key>` path whose key is neither a well-known key nor a parameter the agent declares.
 
 ```yaml
 bindings:
   # From structured agent input parameters
-  project_id: "context.input[0].data.project_id"
+  project_id: "{context.input[0].data.project_id}"
 
   # From the authenticated user
-  user_id: "context.user.id"
-  user_email: "context.user.email"
+  user_id: "{context.user.id}"
+  user_email: "{context.user.email}"
 
   # From a previous capability result
-  branch_name: "context.capabilities.git.create_branch.outputs[0].name"
+  branch_name: "{context.capabilities.git.create_branch.outputs[0].name}"
 
   # From agent metadata
-  agent_name: "context.agent.name"
+  agent_name: "{context.agent.name}"
 
-  # Static literal values
-  environment: "'production'"
+  # Literal values
+  environment: "production"
   max_results: "50"
 ```
 
@@ -158,12 +154,14 @@ Bindings apply only to the LLM's calls. A capability called from [middleware](mi
 ```yaml
 # Agent manifest
 capabilities:
-  stripe_refund:
+  refund:
     bindings:
-      # The customer_id is always sourced from the validated ticket context,
+      # The customer_id is always sourced from the fetched ticket,
       # never from LLM output — preventing prompt injection attacks.
-      customer_id: "context.capabilities.zendesk.fetch_ticket.outputs[0].customer_id"
+      customer_id: "{context.capabilities.helpdesk.fetch_ticket.outputs.last().customer_id}"
     before:
-      - assert: "context.capabilities.zendesk.fetch_ticket.count_successful > 0"
+      - assert: "context.capabilities.helpdesk.fetch_ticket.count_successful > 0"
         deny_message: "Ticket must be fetched before issuing a refund."
 ```
+
+The `before` step runs before the binding is evaluated, so the binding reads a ticket that has been fetched.

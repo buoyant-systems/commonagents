@@ -29,7 +29,7 @@ The specification addresses this at multiple levels. The manifest declares exact
 
 ## Auditability
 
-An agent manifest is the complete, static description of what an agent can do. There is no code to read, no runtime to inspect. The manifest alone tells you which capabilities are exposed, which parameters are locked to trusted values, which checks run before and after each call, and which policies apply at the agent's input and output boundaries.
+An agent manifest is the complete, static description of what an agent can do. There is no code to read and no runtime to inspect. The manifest alone tells you which capabilities are exposed, which parameters are locked to trusted values, which checks run before and after each call, and which policies apply at the agent's input and output boundaries. The set of capabilities a task can call is fixed when the task is created, and a remote server cannot add one.
 
 This makes agents auditable in a way that code-based approaches are not. A security reviewer, a compliance team, or an automated policy engine can reason about an agent's behaviour from a single file — without running it, without tracing through a call stack, and without needing to understand the underlying implementation.
 
